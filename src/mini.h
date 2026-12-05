@@ -1,6 +1,8 @@
 /* mini.h - the few C library pieces CoFLink uses.
- * Windows: declared by hand and imported from msvcrt.dll (no SDK headers needed).
- * Linux (mock test build): the normal libc headers. */
+ * Windows, small build (build_windows.sh): declared by hand and imported from
+ * msvcrt.dll (no SDK headers needed).
+ * Windows, MinGW build (build_mingw.sh, COFLINK_SDK) and Linux (mock test
+ * build): the normal C library headers. */
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
@@ -9,7 +11,7 @@
 
 typedef uint64_t u64;
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(COFLINK_SDK)
 typedef struct FILE FILE;
 int _vsnprintf(char *buf, size_t n, const char *fmt, va_list ap);
 size_t strlen(const char *s);
@@ -38,7 +40,7 @@ static inline void sfmt(char *buf, size_t n, const char *fmt, ...)
 {
     va_list ap;
     va_start(ap, fmt);
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(COFLINK_SDK)
     _vsnprintf(buf, n, fmt, ap);
 #else
     vsnprintf(buf, n, fmt, ap);

@@ -52,8 +52,10 @@ Windows may warn about CoFLink because it is new and unsigned. As with any game 
 ## Building
 
 ```sh
-sh build_windows.sh   # needs clang and lld -> build/win/CoFLink.exe
+sh build_mingw.sh     # the release build; needs MinGW-w64 (i686) -> build/mingw/CoFLink.exe
 ```
+
+On Ubuntu, MinGW-w64 is `gcc-mingw-w64-i686` and `binutils-mingw-w64-i686`. `build_windows.sh` is the older build with clang and lld only.
 
 The tests in `test/` run on Linux with a mock Steam (see `test/run_tests.py`).
 

@@ -1,13 +1,24 @@
 /* ui_win.c - the CoFLink window (Windows). One program for both players:
  * "Host a game" or "Join a friend", lists of friends, the lobby id, and a log.
  * The engine (coflink.c) runs on a second thread; this file only shows its
- * state and sends it commands. Win32 is declared by hand (no Windows SDK). */
+ * state and sends it commands. MinGW build (COFLINK_SDK): the official Windows
+ * headers. Small build: the same functions, structs and constants declared here
+ * by hand, under their official names. */
 #include "ui.h"
 #include "plat.h"
 
 void lobby_code(u64 lobby, char out[16]);
 u64 lobby_parse(const char *s);
 
+#ifdef COFLINK_SDK
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <commctrl.h>
+#ifdef COFLINK_STATIC_IMPORTS /* MinGW build: dwmapi and uxtheme as normal imports */
+#include <dwmapi.h>
+#include <uxtheme.h>
+#endif
+#else
 #define WINAPI __attribute__((stdcall))
 #define IMP __declspec(dllimport)
 typedef void *HANDLE, *HWND, *HINSTANCE, *HICON, *HCURSOR, *HBRUSH, *HFONT, *HDC, *HMENU;
@@ -21,14 +32,14 @@ typedef LRESULT(WINAPI *WNDPROC)(HWND, UINT, WPARAM, LPARAM);
 
 typedef struct {
     UINT cbSize, style;
-    WNDPROC proc;
-    int clsExtra, wndExtra;
-    HINSTANCE inst;
-    HICON icon;
-    HCURSOR cursor;
-    HBRUSH background;
-    const WCHAR *menu, *className;
-    HICON iconSm;
+    WNDPROC lpfnWndProc;
+    int cbClsExtra, cbWndExtra;
+    HINSTANCE hInstance;
+    HICON hIcon;
+    HCURSOR hCursor;
+    HBRUSH hbrBackground;
+    const WCHAR *lpszMenuName, *lpszClassName;
+    HICON hIconSm;
 } WNDCLASSEXW;
 typedef struct { long left, top, right, bottom; } RECT;
 typedef struct { HWND hwnd; UINT msg; WPARAM wp; LPARAM lp; DWORD time; long x, y; DWORD priv; } MSG;
@@ -142,9 +153,7 @@ IMP BOOL WINAPI DrawIconEx(HDC dc, int x, int y, HICON icon, int cx, int cy, UIN
 #define DT_VCENTER 0x4
 #define DT_SINGLELINE 0x20
 #define DT_END_ELLIPSIS 0x8000
-#define TRANSPARENT_BK 1
 #define NULL_BRUSH 5
-#define RGBC(r, g, b) ((DWORD)((r) | ((g) << 8) | ((b) << 16)))
 #define WS_CHILD 0x40000000L
 #define WS_VISIBLE 0x10000000L
 #define WS_TABSTOP 0x10000L
@@ -168,7 +177,10 @@ IMP BOOL WINAPI DrawIconEx(HDC dc, int x, int y, HICON icon, int cx, int cy, UIN
 #define FW_NORMAL 400
 #define FW_BOLD 700
 #define CLEARTYPE_QUALITY 5
+#endif /* COFLINK_SDK */
 
+#define TRANSPARENT_BK 1 /* SetBkMode: TRANSPARENT */
+#define RGBC(r, g, b) ((DWORD)((r) | ((g) << 8) | ((b) << 16)))
 #define WTEXT(s) L##s /* only for ASCII literals: wchar_t is 16-bit on this target */
 
 enum {
@@ -468,7 +480,9 @@ static void glyph(HDC dc, WCHAR g, RECT r, HFONT f, DWORD color)
     SelectObject(dc, of);
 }
 /* a button's face: an icon and its text, centred together (icon 0: text only) */
+#ifndef DT_CALCRECT
 #define DT_CALCRECT 0x400
+#endif
 static void icon_text(HDC dc, RECT r, WCHAR ic, const WCHAR *t, int n, HFONT f, DWORD color)
 {
     HANDLE of = SelectObject(dc, f);
@@ -521,16 +535,26 @@ static void draw_logo(HDC dc, int x, int y, int size)
     ring(dc, S_(x) + S_(size) * 62 / 100, cy, r, k, RGBC(236, 236, 236));
 }
 
+#ifndef COFLINK_STATIC_IMPORTS
 static void *sys_proc(const char *dll, const char *fn)
 {
     void *m = LoadLibraryExA(dll, 0, 0x800 /* only from System32 */);
-    return m ? GetProcAddress(m, fn) : 0;
+    return m ? (void *)GetProcAddress(m, fn) : 0;
 }
+#endif
 
 /* Title bar and scrollbars follow the theme on Windows 10 (1809+) and 11;
    older Windows just keeps its normal title bar. */
 static void apply_system_parts(void)
 {
+#ifdef COFLINK_STATIC_IMPORTS
+    BOOL on = T.dark;
+    if (DwmSetWindowAttribute(g_wnd, 20, &on, sizeof on) != 0) DwmSetWindowAttribute(g_wnd, 19, &on, sizeof on);
+    const WCHAR *name = T.dark ? WTEXT("DarkMode_Explorer") : WTEXT("Explorer");
+    SetWindowTheme(g_c[ID_LOG], name, 0);
+    SetWindowTheme(g_c[ID_HOWTO], name, 0);
+    SetWindowTheme(g_c[ID_LIST], name, 0);
+#else
     typedef long(WINAPI * DwmSet)(HWND, DWORD, const void *, DWORD);
     typedef long(WINAPI * SetTheme)(HWND, const WCHAR *, const WCHAR *);
     static DwmSet dwm;
@@ -551,6 +575,7 @@ static void apply_system_parts(void)
         theme(g_c[ID_HOWTO], name, 0);
         theme(g_c[ID_LIST], name, 0);
     }
+#endif
 }
 
 static DWORD red_text(void) { return T.status; }
@@ -574,7 +599,7 @@ static void load_resolutions(void)
     for (DWORD i = 0; g_nres < 32; i++) {
         memset(dm, 0, sizeof dm);
         dm[68] = 220; /* dmSize */
-        if (!EnumDisplaySettingsW(0, i, dm)) break;
+        if (!EnumDisplaySettingsW(0, i, (void *)dm)) break;
         unsigned w, h;
         memcpy(&w, dm + 172, 4); /* dmPelsWidth */
         memcpy(&h, dm + 176, 4); /* dmPelsHeight */
@@ -588,7 +613,7 @@ static void load_resolutions(void)
             if ((u64)g_res[b].w * g_res[b].h > (u64)g_res[a].w * g_res[a].h) { Res t = g_res[a]; g_res[a] = g_res[b]; g_res[b] = t; }
     memset(dm, 0, sizeof dm);
     dm[68] = 220;
-    if (EnumDisplaySettingsW(0, 0xFFFFFFFFu /* current */, dm)) {
+    if (EnumDisplaySettingsW(0, 0xFFFFFFFFu /* current */, (void *)dm)) {
         memcpy(&g_desktop.w, dm + 172, 4);
         memcpy(&g_desktop.h, dm + 176, 4);
     }
@@ -1418,7 +1443,7 @@ static void on_command(int id, int code)
     }
     case ID_LIST:
         if (code != LBN_DBLCLK) break;
-        /* fall through: double-click = button */
+        /* fall through - double-click = button */
     case ID_ACTION: {
         if (g_shown.mode == MODE_HOST) { /* host: kick the picked friend */
             if (code == LBN_DBLCLK) break; /* never kick by double-click */
@@ -1568,14 +1593,14 @@ int main(int argc, char **argv)
     WNDCLASSEXW wc;
     memset(&wc, 0, sizeof wc);
     wc.cbSize = sizeof wc;
-    wc.proc = wndproc;
-    wc.inst = inst;
-    wc.icon = LoadIconW(inst, (const WCHAR *)(uintptr_t)1);
-    wc.iconSm = wc.icon;
-    wc.cursor = LoadCursorW(0, (const WCHAR *)(uintptr_t)32512);
+    wc.lpfnWndProc = wndproc;
+    wc.hInstance = inst;
+    wc.hIcon = LoadIconW(inst, (const WCHAR *)(uintptr_t)1);
+    wc.hIconSm = wc.hIcon;
+    wc.hCursor = LoadCursorW(0, (const WCHAR *)(uintptr_t)32512);
     set_theme(!saved_light()); /* dark unless the player picked light before */
-    wc.background = 0;         /* painted in WM_ERASEBKGND with the theme color */
-    wc.className = WTEXT("CoFLinkWindow");
+    wc.hbrBackground = 0;      /* painted in WM_ERASEBKGND with the theme color */
+    wc.lpszClassName = WTEXT("CoFLinkWindow");
     RegisterClassExW(&wc);
 
     DWORD style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
@@ -1583,7 +1608,7 @@ int main(int argc, char **argv)
     AdjustWindowRectEx(&r, style, 0, 0);
     int ww = r.right - r.left, wh = r.bottom - r.top;
     int x = (GetSystemMetrics(0) - ww) / 2, y = (GetSystemMetrics(1) - wh) / 2;
-    g_wnd = CreateWindowExW(0, wc.className, WTEXT("CoFLink - Cry of Fear co-op"), style, x < 0 ? 0 : x,
+    g_wnd = CreateWindowExW(0, wc.lpszClassName, WTEXT("CoFLink - Cry of Fear co-op"), style, x < 0 ? 0 : x,
                             y < 0 ? 0 : y, ww, wh, 0, 0, inst, 0);
     if (!g_wnd) return 1;
     build();

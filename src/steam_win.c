@@ -3,16 +3,21 @@
  * file with that name is refused, so a swapped DLL can never run. */
 #include "steam.h"
 
+#ifdef COFLINK_SDK /* MinGW build: the official Windows headers */
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else /* small build: the two functions, declared by hand */
 #define WINAPI __attribute__((stdcall))
 #define IMP __declspec(dllimport)
 IMP void *WINAPI LoadLibraryExA(const char *path, void *file, unsigned long flags);
 IMP void *WINAPI GetProcAddress(void *mod, const char *name);
+#define LOAD_WITH_ALTERED_SEARCH_PATH 0x8
+#endif
 
 bool sha256_file(const char *path, char hex[65]);
 const char *exe_dir(void);
 
 #define PINNED_SHA256 "fdafb7c65ec7d4182b42bf92cc8671c68e4dc547cc6e613899d2618a47eb65da"
-#define LOAD_WITH_ALTERED_SEARCH_PATH 0x8
 
 SteamApi S;
 
@@ -21,7 +26,7 @@ static const char *g_missing;
 
 static void *get(const char *name)
 {
-    void *p = GetProcAddress(g_dll, name);
+    void *p = (void *)GetProcAddress(g_dll, name);
     if (!p && !g_missing) g_missing = name;
     return p;
 }
